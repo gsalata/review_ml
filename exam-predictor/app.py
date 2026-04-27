@@ -6,11 +6,12 @@ import json
 import os
 import re
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List
 
 from flask import Flask, jsonify, request, send_from_directory
+from werkzeug.utils import secure_filename
 
 from ml.emphasis import emphasis_terms, split_sentences
 from ml.preprocessor import tokenize
@@ -21,6 +22,7 @@ app = Flask(__name__, static_folder="static", static_url_path="/static")
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
 SLIDES_DIR = DATA_DIR / "slides"
+UPLOADS_DIR = DATA_DIR / "uploads"
 TRANSCRIPT_FILE = DATA_DIR / "transcript.txt"
 
 
@@ -60,7 +62,7 @@ def _candidate_search_roots() -> List[Path]:
     2) current working directory
     3) common local 'All slides' directories in user home
     """
-    roots: List[Path] = []
+    roots: List[Path] = [UPLOADS_DIR]
     env_dir = os.getenv("EXAM_PREDICTOR_SLIDES_DIR", "").strip()
     if env_dir:
         roots.append(Path(env_dir).expanduser())
@@ -149,12 +151,16 @@ def run_pipeline():
     total_pages = 0
 
     SLIDES_DIR.mkdir(parents=True, exist_ok=True)
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
     for idx, path in enumerate(files):
         week = infer_week(path, idx)
         week_numbers.append(week)
         try:
-            if path.suffix.lower() in {".pptx", ".ppt"}:
+            if path.suffix.lower() == ".ppt":
+                records.append(FileRecord(path.name, str(path), week, 0, "failed", ".ppt not supported; please upload .pptx or .pdf"))
+                continue
+            if path.suffix.lower() in {".pptx"}:
                 text, count = extract_pptx(path)
             else:
                 text, count = extract_pdf(path)
@@ -243,7 +249,7 @@ def run_pipeline():
                 "transcript_heavy_topics": transcript_heavy,
             },
             "quickhits": quickhits,
-            "last_run": datetime.utcnow().isoformat() + "Z",
+            "last_run": datetime.now(timezone.utc).isoformat(),
         }
     )
 
@@ -290,6 +296,38 @@ def api_rerun():
     )
     run_pipeline()
     return jsonify({"ok": True, "config": STATE["config"], "last_run": STATE["last_run"]})
+
+
+@app.post("/api/upload")
+def api_upload():
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    files = request.files.getlist("files")
+    saved = []
+    skipped = []
+    allowed = {".pptx", ".pdf"}
+    for f in files:
+        if not f or not f.filename:
+            continue
+        name = secure_filename(f.filename)
+        suffix = Path(name).suffix.lower()
+        if suffix not in allowed:
+            skipped.append({"filename": f.filename, "reason": "only .pptx and .pdf are supported"})
+            continue
+        out = UPLOADS_DIR / name
+        f.save(str(out))
+        saved.append(str(out))
+
+    run_pipeline()
+    return jsonify(
+        {
+            "ok": True,
+            "saved_count": len(saved),
+            "saved_files": saved,
+            "skipped": skipped,
+            "meta": STATE["meta"],
+            "last_run": STATE["last_run"],
+        }
+    )
 
 
 if __name__ == "__main__":

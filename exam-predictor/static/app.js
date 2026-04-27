@@ -59,8 +59,26 @@ async function renderFiles(){
   const d = await get('/api/meta'); setStamp(d.last_run);
   const roots = (d.search_roots || []).map(r => `<li><code>${r}</code></li>`).join('');
   main.innerHTML = `<h2>Files</h2><p>Total files: ${d.total_files} | Total pages/slides: ${d.total_slide_pages}</p>
+  <div class='card'>
+    <h3>Upload Slides (.pptx or .pdf)</h3>
+    <input id='uploadFiles' type='file' multiple accept='.pptx,.pdf' />
+    <button id='uploadBtn'>Upload + Re-run</button>
+    <div id='uploadMsg'></div>
+  </div>
   <p><b>Scanned directories</b></p><ul>${roots || '<li><i>None</i></li>'}</ul>
   <table><tr><th>Filename</th><th>Week</th><th>Count</th><th>Status</th></tr>${(d.files||[]).map(f=>`<tr><td>${f.filename}</td><td>${f.inferred_week}</td><td>${f.slide_count}</td><td style='color:${f.parse_status==='parsed'?'green':'red'}'>${f.parse_status}</td></tr>`).join('')}</table>`;
+
+  const btn = document.getElementById('uploadBtn');
+  btn.onclick = async () => {
+    const el = document.getElementById('uploadFiles');
+    if (!el.files.length) return;
+    const fd = new FormData();
+    [...el.files].forEach(f => fd.append('files', f));
+    const res = await fetch('/api/upload', { method: 'POST', body: fd });
+    const out = await res.json();
+    document.getElementById('uploadMsg').textContent = `Saved ${out.saved_count} files.`;
+    renderFiles();
+  };
 }
 
 async function renderSettings(){
