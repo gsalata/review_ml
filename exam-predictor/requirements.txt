@@ -1,0 +1,11 @@
+flask
+scikit-learn
+nltk
+spacy
+rank-bm25
+bertopic
+sentence-transformers
+pymupdf
+python-pptx
+pandas
+numpy
